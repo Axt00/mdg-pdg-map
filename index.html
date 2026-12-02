@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MDG & PDG Location Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --orange:#F58220; --red:#B3261E; --deep:#AD0317; --ink:#2F2F35; --grey:#A39E98; --bg:#F6F4F1; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  body { display: flex; flex-direction: column; }
+  header { background: var(--deep); color: #fff; padding: 10px 16px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { font-size: 12px; opacity: .85; }
+  header button { margin-left: auto; background: #fff; color: var(--deep); border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer; font-weight: 600; }
+
+  .tiles { display: flex; gap: 8px; padding: 8px 12px 0; flex-wrap: wrap; }
+  .tile { background: #fff; border-left: 4px solid var(--orange); border-radius: 4px; padding: 6px 12px; min-width: 150px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .tile.pdg { border-color: var(--red); }
+  .tile.none { border-color: var(--grey); }
+  .tile b { font-size: 22px; display: block; }
+  .tile small { color: #666; }
+
+  .filters { display: flex; gap: 8px; padding: 8px 12px; flex-wrap: wrap; align-items: center; }
+  .filters label.lbl { font-size: 12px; color: #666; }
+  details.dd { position: relative; }
+  details.dd summary { list-style: none; cursor: pointer; background: #fff; border: 1px solid #ccc; border-radius: 4px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+  details.dd[open] summary { border-color: var(--orange); }
+  details.dd .panel { position: absolute; z-index: 1200; background: #fff; border: 1px solid #ccc; border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.2); padding: 6px; max-height: 300px; overflow: auto; min-width: 200px; margin-top: 2px; }
+  details.dd .panel label { display: flex; gap: 6px; padding: 2px 4px; font-size: 13px; cursor: pointer; align-items: center; }
+  details.dd .panel .all { border-bottom: 1px solid #eee; margin-bottom: 4px; font-weight: 600; }
+  .seg { display: inline-flex; border: 1px solid #ccc; border-radius: 4px; overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 5px 10px; cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--orange); color: #fff; }
+  input[type=search] { padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; width: 190px; }
+
+  .legend { padding: 0 12px 6px; font-size: 13px; }
+  .legend b { margin-right: 14px; }
+
+  .main { flex: 1; display: flex; min-height: 0; padding: 0 12px 12px; gap: 8px; }
+  #map { flex: 1; border-radius: 4px; border: 1px solid #ccc; min-height: 300px; }
+  .side { width: 300px; background: #fff; border-radius: 4px; border: 1px solid #ccc; padding: 10px; overflow: auto; font-size: 13px; }
+  .side h3 { margin: 0 0 6px; font-size: 14px; color: var(--deep); }
+  .side .pt { background: var(--bg); border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; }
+  .side .big { font-size: 20px; font-weight: 700; }
+  .side button { border: 1px solid #ccc; background: #fff; border-radius: 4px; padding: 4px 8px; cursor: pointer; }
+  .side hr { border: 0; border-top: 1px solid #eee; margin: 10px 0; }
+  .side ul { padding-left: 16px; margin: 4px 0; max-height: 220px; overflow: auto; }
+  .note { color: #777; font-size: 11px; }
+  .popup td { padding: 1px 6px 1px 0; vertical-align: top; font-size: 12px; }
+  .popup td:first-child { color: #777; white-space: nowrap; }
+  .popup .btns { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .popup button, .popup a.btn { border: 1px solid #ccc; background: #fff; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; text-decoration: none; color: var(--ink); }
+  #msg { padding: 6px 12px; color: var(--red); font-size: 13px; }
+  @media (max-width: 800px) { .main { flex-direction: column; } .side { width: auto; max-height: 220px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MDG & PDG Location Map</h1>
+  <span id="stamp">Loading...</span>
+  <button id="reload">Refresh now</button>
+</header>
+<div id="msg"></div>
+
+<div class="tiles">
+  <div class="tile"><b id="t-m">-</b><small>Mobile DG on map</small></div>
+  <div class="tile pdg"><b id="t-p">-</b><small>Portable DG on map</small></div>
+  <div class="tile none"><b id="t-mn">-</b><small>Mobile DG, no location</small></div>
+  <div class="tile none"><b id="t-pn">-</b><small>Portable DG, no location</small></div>
+</div>
+
+<div class="filters" id="filters">
+  <input type="search" id="find" placeholder="Find serial number...">
+  <span class="seg" id="colorby">
+    <button data-v="type" class="on">Color: Genset type</button>
+    <button data-v="status">Color: Status</button>
+  </span>
+</div>
+<div class="legend" id="legend"></div>
+
+<div class="main">
+  <div id="map"></div>
+  <div class="side">
+    <h3>Distance between two units</h3>
+    <div class="note">Click a pin, then choose "Set as A" and "Set as B".</div>
+    <div class="pt" id="ptA">A: not set</div>
+    <div class="pt" id="ptB">B: not set</div>
+    <div id="dist"></div>
+    <button id="clear">Clear</button>
+    <hr>
+    <h3>Units with no location</h3>
+    <div class="note" id="nolocNote"></div>
+    <ul id="noloc"></ul>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+<script>
+// Google Sheet that your Apps Script fills (must be shared as "anyone with the link can view")
+const SHEET_ID = '1Q8wtHbwlCTQ-xH1hy0OFkVXm9M5sFdQrx-_U762c-sI';
+const TABS = [{tab: 'Data_Mobile', type: 'MDG'}, {tab: 'Data_Portable', type: 'PDG'}];
+const REFRESH_MS = 15 * 60 * 1000;
+
+// columns that are never shown on the site
+const HIDE = /^(CONTACT PERSON|MAP_LAT|MAP_LONG|MAP_SOURCE|COL_\d+|FIELD \d+)$/i;
+
+const STATUS_COLORS = [
+  [/^ACTIVE/i, '#F58220'], [/^STANDBY/i, '#FDB913'], [/^(DEFECTIVE|FAULTY)/i, '#B3261E'],
+  [/^STATIC/i, '#6B4A3A'], [/^(DELIVERED|FOR DELIVERY)/i, '#4A4A52'],
+  [/^LEFT (IN|ON) WH|^IN WAREHOUSE/i, '#A39E98'], [/^NO MDG/i, '#2F2F35']
+];
+const TYPE_COLORS = {MDG: '#F58220', PDG: '#B3261E'};
+
+const FILTERS = [
+  {key: 'type', label: 'Type', get: r => r._type},
+  {key: 'status', label: 'Status', get: r => r._status},
+  {key: 'venreg', label: 'VenReg', get: r => r._venreg},
+  {key: 'area', label: 'Area', get: r => r._area},
+  {key: 'region', label: 'Region', get: r => r._region},
+  {key: 'province', label: 'Province', get: r => r._province}
+];
+
+let rows = [];
+const off = {};            // unchecked values per filter
+FILTERS.forEach(f => off[f.key] = new Set());
+let colorBy = 'type';
+let focusSerial = null;
+let A = null, B = null;
+
+const map = L.map('map', {zoomControl: true}).setView([12.3, 122.0], 5);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+const pins = L.layerGroup().addTo(map);
+const measureLayer = L.layerGroup().addTo(map);
+
+function $(id) { return document.getElementById(id); }
+function num(v) { const n = parseFloat(String(v).trim()); return isFinite(n) ? n : null; }
+function cleanStr(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+
+// ---------- loading ----------
+function fetchTab(tab) {
+  const url = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/gviz/tq?tqx=out:csv&sheet=' +
+    encodeURIComponent(tab) + '&_=' + Date.now();
+  return fetch(url).then(res => {
+    if (!res.ok) throw new Error('Could not read tab ' + tab + ' (HTTP ' + res.status + ')');
+    return res.text();
+  }).then(text => Papa.parse(text, {header: true, skipEmptyLines: true}));
+}
+
+function buildRows(parsed, type) {
+  const fields = parsed.meta.fields.map(f => f.trim());
+  const find = re => fields.find(f => re.test(f));
+  const k = {
+    lat: find(/^MAP_LAT$/i), lon: find(/^MAP_LONG$/i), src: find(/^MAP_SOURCE$/i),
+    serial: find(/^serial number/i), status: find(/^STATUS$/i), venreg: find(/^VenReg$/i),
+    area: find(/^AREA$/i), region: find(/^REGION$/i), province: find(/^PROVINCE$/i)
+  };
+  return parsed.data.map(raw => {
+    const r = {};
+    parsed.meta.fields.forEach(f => r[f.trim()] = cleanStr(raw[f]));
+    r._fields = fields;
+    r._type = type;
+    r._serial = k.serial ? r[k.serial] : '';
+    r._status = (k.status && r[k.status]) || 'NO STATUS';
+    r._venreg = (k.venreg && r[k.venreg]) || 'UNASSIGNED';
+    r._area = (k.area && r[k.area]) || 'UNASSIGNED';
+    r._region = (k.region && r[k.region]) || 'UNASSIGNED';
+    r._province = (k.province && r[k.province]) || 'UNASSIGNED';
+    r._lat = k.lat ? num(r[k.lat]) : null;
+    r._lon = k.lon ? num(r[k.lon]) : null;
+    r._src = k.src ? r[k.src] : '';
+    r._onmap = r._lat !== null && r._lon !== null && r._src !== 'NONE';
+    return r;
+  });
+}
+
+function load() {
+  $('msg').textContent = '';
+  $('stamp').textContent = 'Loading...';
+  Promise.all(TABS.map(t => fetchTab(t.tab))).then(res => {
+    rows = [];
+    res.forEach((p, i) => { rows = rows.concat(buildRows(p, TABS[i].type)); });
+    $('stamp').textContent = 'Data loaded ' + new Date().toLocaleString();
+    buildFilters();
+    render();
+  }).catch(err => {
+    $('stamp').textContent = 'Load failed';
+    $('msg').textContent = err.message + '. Check that the sheet is shared as "anyone with the link can view".';
+  });
+}
+
+// ---------- filters ----------
+function optionsFor(f) {
+  let list = rows;
+  // province list follows the chosen regions
+  if (f.key === 'province') list = rows.filter(r => !off.region.has(r._region));
+  return Array.from(new Set(list.map(f.get))).sort((a, b) => a.localeCompare(b));
+}
+
+function buildFilters() {
+  const box = $('filters');
+  box.querySelectorAll('details.dd').forEach(d => d.remove());
+  const anchor = $('find');
+  FILTERS.forEach(f => {
+    const d = document.createElement('details');
+    d.className = 'dd';
+    d.dataset.key = f.key;
+    const s = document.createElement('summary');
+    const p = document.createElement('div');
+    p.className = 'panel';
+    d.appendChild(s); d.appendChild(p);
+    box.insertBefore(d, anchor);
+    fillPanel(f, d);
+  });
+}
+
+function fillPanel(f, d) {
+  const opts = optionsFor(f);
+  const p = d.querySelector('.panel');
+  p.innerHTML = '';
+  const allL = document.createElement('label');
+  allL.className = 'all';
+  const allC = document.createElement('input');
+  allC.type = 'checkbox';
+  allC.checked = opts.every(o => !off[f.key].has(o));
+  allL.appendChild(allC); allL.appendChild(document.createTextNode('All'));
+  allC.onchange = () => {
+    opts.forEach(o => allC.checked ? off[f.key].delete(o) : off[f.key].add(o));
+    refreshAfterFilter(f);
+  };
+  p.appendChild(allL);
+  opts.forEach(o => {
+    const l = document.createElement('label');
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = !off[f.key].has(o);
+    c.onchange = () => { c.checked ? off[f.key].delete(o) : off[f.key].add(o); refreshAfterFilter(f); };
+    l.appendChild(c); l.appendChild(document.createTextNode(o));
+    p.appendChild(l);
+  });
+  const chosen = opts.filter(o => !off[f.key].has(o)).length;
+  d.querySelector('summary').textContent = f.label + ': ' + (chosen === opts.length ? 'All' : chosen + ' of ' + opts.length);
+}
+
+function refreshAfterFilter(f) {
+  // keep panels open while ticking, rebuild the text and (for region) the province list
+  FILTERS.forEach(x => {
+    if (x.key === f.key && x.key !== 'region') {
+      const d = document.querySelector('details.dd[data-key="' + x.key + '"]');
+      const y = d.querySelector('.panel').scrollTop;
+      fillPanel(x, d);
+      d.querySelector('.panel').scrollTop = y;
+    }
+    if (x.key === 'province' && f.key === 'region') fillPanel(x, document.querySelector('details.dd[data-key="province"]'));
+  });
+  if (f.key === 'region') {
+    const d = document.querySelector('details.dd[data-key="region"]');
+    const y = d.querySelector('.panel').scrollTop;
+    fillPanel(f, d);
+    d.querySelector('.panel').scrollTop = y;
+  }
+  render();
+}
+
+function passes(r) {
+  return FILTERS.every(f => !off[f.key].has(f.get(r)));
+}
+
+// ---------- drawing ----------
+function colorFor(r) {
+  if (colorBy === 'type') return TYPE_COLORS[r._type];
+  const hit = STATUS_COLORS.find(s => s[0].test(r._status));
+  return hit ? hit[1] : '#9E9E9E';
+}
+
+function renderLegend() {
+  const el = $('legend');
+  el.innerHTML = '';
+  const items = colorBy === 'type'
+    ? [['Mobile DG', TYPE_COLORS.MDG], ['Portable DG', TYPE_COLORS.PDG]]
+    : [['Active', '#F58220'], ['Standby', '#FDB913'], ['Defective / Faulty', '#B3261E'], ['Static', '#6B4A3A'],
+       ['Delivered / For delivery', '#4A4A52'], ['In warehouse', '#A39E98'], ['No MDG on site', '#2F2F35'], ['Other', '#9E9E9E']];
+  items.forEach(i => {
+    const b = document.createElement('b');
+    b.textContent = i[0];
+    b.style.color = i[1];
+    el.appendChild(b);
+  });
+}
+
+function render() {
+  const vis = rows.filter(passes);
+  const shown = focusSerial ? vis.filter(r => r._serial === focusSerial) : vis;
+  pins.clearLayers();
+  const pts = [];
+  shown.filter(r => r._onmap).forEach(r => {
+    const m = L.circleMarker([r._lat, r._lon], {
+      radius: 6, color: '#fff', weight: 1, fillColor: colorFor(r), fillOpacity: .95
+    });
+    m.bindPopup(() => popupFor(r), {maxWidth: 360});
+    m.bindTooltip(r._serial || r._type);
+    m.addTo(pins);
+    pts.push([r._lat, r._lon]);
+  });
+  $('t-m').textContent = vis.filter(r => r._type === 'MDG' && r._onmap).length;
+  $('t-p').textContent = vis.filter(r => r._type === 'PDG' && r._onmap).length;
+  $('t-mn').textContent = vis.filter(r => r._type === 'MDG' && !r._onmap).length;
+  $('t-pn').textContent = vis.filter(r => r._type === 'PDG' && !r._onmap).length;
+
+  const none = vis.filter(r => !r._onmap);
+  $('nolocNote').textContent = none.length + ' unit(s) with the current filters';
+  const ul = $('noloc');
+  ul.innerHTML = '';
+  none.slice(0, 200).forEach(r => {
+    const li = document.createElement('li');
+    li.textContent = (r._serial || '(no serial)') + ' - ' + r._type + ' - ' + r._status;
+    ul.appendChild(li);
+  });
+  renderLegend();
+  if (focusSerial && pts.length) map.setView(pts[0], 13);
+}
+
+function popupFor(r) {
+  const root = document.createElement('div');
+  root.className = 'popup';
+  const t = document.createElement('table');
+  r._fields.filter(f => !HIDE.test(f) && r[f] !== '').forEach(f => {
+    const tr = document.createElement('tr');
+    const a = document.createElement('td'); a.textContent = f;
+    const b = document.createElement('td'); b.textContent = r[f];
+    tr.appendChild(a); tr.appendChild(b); t.appendChild(tr);
+  });
+  const src = document.createElement('tr');
+  src.innerHTML = '<td>Plotted from</td><td></td>';
+  src.lastChild.textContent = r._src;
+  t.appendChild(src);
+  root.appendChild(t);
+
+  const btns = document.createElement('div');
+  btns.className = 'btns';
+  [['Set as A', 'A'], ['Set as B', 'B']].forEach(x => {
+    const b = document.createElement('button');
+    b.textContent = x[0];
+    b.onclick = () => { setPoint(x[1], r); map.closePopup(); };
+    btns.appendChild(b);
+  });
+  const sv = document.createElement('a');
+  sv.className = 'btn'; sv.target = '_blank'; sv.rel = 'noopener';
+  sv.textContent = 'Google Maps';
+  sv.href = 'https://www.google.com/maps/search/?api=1&query=' + r._lat + ',' + r._lon;
+  btns.appendChild(sv);
+  root.appendChild(btns);
+  return root;
+}
+
+// ---------- distance ----------
+function haversineKm(a, b) {
+  const R = 6371.0088, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+
+function fmtKm(k) { return k.toLocaleString(undefined, {maximumFractionDigits: 2}) + ' km'; }
+
+function setPoint(which, r) {
+  const p = {lat: r._lat, lon: r._lon, name: (r._serial || r._type) + ' (' + r._type + ')'};
+  if (which === 'A') A = p; else B = p;
+  drawMeasure();
+}
+
+let routeToken = 0;
+function drawMeasure() {
+  measureLayer.clearLayers();
+  $('ptA').textContent = 'A: ' + (A ? A.name : 'not set');
+  $('ptB').textContent = 'B: ' + (B ? B.name : 'not set');
+  const out = $('dist');
+  out.innerHTML = '';
+  [A, B].forEach((p, i) => {
+    if (p) L.circleMarker([p.lat, p.lon], {radius: 11, color: i ? '#AD0317' : '#2F2F35', weight: 3, fill: false}).addTo(measureLayer);
+  });
+  if (!A || !B) return;
+
+  const km = haversineKm(A, B);
+  L.polyline([[A.lat, A.lon], [B.lat, B.lon]], {color: '#2F2F35', weight: 2, dashArray: '6 6'}).addTo(measureLayer);
+  map.fitBounds([[A.lat, A.lon], [B.lat, B.lon]], {padding: [60, 60]});
+
+  const s = document.createElement('div');
+  s.innerHTML = '<div class="note">Straight line</div><div class="big"></div>';
+  s.querySelector('.big').textContent = fmtKm(km);
+  out.appendChild(s);
+
+  const d = document.createElement('div');
+  d.style.marginTop = '8px';
+  d.innerHTML = '<div class="note">By road (estimate)</div><div class="big">checking...</div>';
+  out.appendChild(d);
+
+  // road distance from the free OSRM demo server
+  const token = ++routeToken;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  const url = 'https://router.project-osrm.org/route/v1/driving/' + A.lon + ',' + A.lat + ';' + B.lon + ',' + B.lat +
+    '?overview=full&geometries=geojson';
+  fetch(url, {signal: ctrl.signal}).then(x => x.json()).then(j => {
+    if (token !== routeToken) return;
+    const big = d.querySelector('.big');
+    if (j.code !== 'Ok' || !j.routes.length) { big.textContent = 'No road route found'; return; }
+    const rt = j.routes[0];
+    const hrs = rt.duration / 3600;
+    big.textContent = fmtKm(rt.distance / 1000);
+    const t = document.createElement('div');
+    t.className = 'note';
+    t.textContent = 'About ' + (hrs >= 1 ? hrs.toFixed(1) + ' hours' : Math.round(hrs * 60) + ' minutes') + ' driving, no traffic';
+    d.appendChild(t);
+    L.geoJSON(rt.geometry, {style: {color: '#F58220', weight: 4}}).addTo(measureLayer);
+  }).catch(() => {
+    if (token === routeToken) d.querySelector('.big').textContent = 'Road route unavailable';
+  }).finally(() => clearTimeout(timer));
+}
+
+// ---------- events ----------
+$('clear').onclick = () => { A = null; B = null; routeToken++; drawMeasure(); };
+$('reload').onclick = load;
+$('colorby').querySelectorAll('button').forEach(b => b.onclick = () => {
+  colorBy = b.dataset.v;
+  $('colorby').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  render();
+});
+$('find').addEventListener('input', e => {
+  const q = e.target.value.trim().toUpperCase();
+  const hit = q.length >= 3 ? rows.filter(r => r._serial.toUpperCase().indexOf(q) > -1) : [];
+  focusSerial = hit.length === 1 ? hit[0]._serial : null;
+  render();
+  if (!q) map.setView([12.3, 122.0], 5);
+});
+// close an open dropdown when clicking elsewhere
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.dd[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
+});
+
+load();
+setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>
